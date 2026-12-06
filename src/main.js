@@ -1,8 +1,14 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createKernelPicker, loadSceneKernel } from './kernel-picker.js'
 import { loadKernelTexture } from './kernel-texture.js'
+import { Node } from './scene/Node.js'
+import { Object as SceneObject } from './scene/Object.js'
+import { ObjectNode } from './scene/ObjectNode.js'
+import { ModelNode } from './scene/ModelNode.js'
+import { createJointOverlay } from './scene/JointOverlay.js'
 import './style.css'
 
 document.querySelector('#app').innerHTML = `
@@ -12,7 +18,9 @@ document.querySelector('#app').innerHTML = `
   </header>
   <aside class="scene-panel" aria-label="씬">
     <h2>씬</h2>
-    <button id="scene-cube" type="button" aria-pressed="false"><span aria-hidden="true">◇</span> 큐브</button>
+    <button id="scene-cube" type="button" aria-pressed="false"><span aria-hidden="true">◇</span> <span id="scene-cube-name"></span></button>
+    <button id="focus-rig" type="button" disabled>RiggedFigure</button>
+    <p id="rig-status" role="status">모델 로딩 중…</p>
   </aside>
   <main id="viewport" aria-label="3D 뷰포트">
     <div class="viewport-label">원근 뷰</div>
@@ -71,16 +79,23 @@ const keyLight = new THREE.DirectionalLight(0xfff4e3, 2)
 keyLight.position.set(4, 7, 5)
 scene.add(keyLight)
 
-const geometry = new THREE.BoxGeometry(1.6, 1.6, 1.6)
-const cube = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x7289ad, roughness: 0.72 }))
+const cube = new SceneObject({
+  name: '큐브',
+  geometry: new THREE.BoxGeometry(1.6, 1.6, 1.6),
+  material: new THREE.MeshStandardMaterial({ color: 0x7289ad, roughness: 0.72 })
+})
 cube.position.y = 0.8
-scene.add(cube)
+const cubeNode = new ObjectNode(cube)
+const sceneRoot = new Node()
+sceneRoot.addNode(cubeNode)
+scene.add(sceneRoot)
+document.querySelector('#scene-cube-name').textContent = cube.name
 const edges = new THREE.LineSegments(
-  new THREE.EdgesGeometry(geometry),
+  new THREE.EdgesGeometry(cube.geometry),
   new THREE.LineBasicMaterial({ color: 0xf2b577 })
 )
 edges.visible = false
-cube.add(edges)
+cubeNode.add(edges)
 
 const transform = new TransformControls(camera, renderer.domElement)
 transform.setMode('translate')
@@ -97,7 +112,7 @@ let pick = (_ray, object) => raycaster.intersectObject(object, false).length > 0
 
 let sceneKernel
 loadSceneKernel().then((module) => {
-  pick = createKernelPicker(module, geometry)
+  pick = createKernelPicker(module, cube.geometry)
   pickerStatus.textContent = 'MJKernel · WASM'
   if (typeof module._prepare_texture === 'function') {
     sceneKernel = module
@@ -121,11 +136,7 @@ textureFile.addEventListener('change', async () => {
   textureStatus.textContent = '이미지 처리 중…'
   try {
     const texture = await loadKernelTexture(sceneKernel, file, Math.min(4096, renderer.capabilities.maxTextureSize))
-    cube.material.map?.dispose()
-    cube.material.map = texture
-    cube.material.color.set(0xffffff)
-    cube.material.transparent = true
-    cube.material.needsUpdate = true
+    cube.setTexture(texture)
     textureStatus.textContent = file.name
   } catch (error) {
     textureStatus.textContent = error instanceof DOMException ? '이미지를 열 수 없습니다.' : error.message
@@ -148,7 +159,7 @@ function selectCube(value) {
   textureSettings.hidden = !value
   emptySelection.hidden = value
   if (value) {
-    transform.attach(cube)
+    transform.attach(cubeNode)
     syncFields()
   } else {
     transform.detach()
@@ -164,6 +175,7 @@ function recordMove(previous) {
 function undoMove() {
   if (transform.dragging || history.length === 0) return
   cube.position.copy(history.pop())
+  cubeNode.applyObjectTransform()
   undoButton.disabled = history.length === 0
   syncFields()
 }
@@ -183,6 +195,7 @@ for (const input of inputs) {
     if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
       const previous = cube.position.clone()
       cube.position[input.dataset.axis] = input.valueAsNumber
+      cubeNode.applyObjectTransform()
       recordMove(previous)
     }
     syncFields()
@@ -196,7 +209,10 @@ transform.addEventListener('mouseDown', () => {
   dragStart = cube.position.clone()
   orbit.enabled = false
 })
-transform.addEventListener('objectChange', syncFields)
+transform.addEventListener('objectChange', () => {
+  cubeNode.updateObjectTransform()
+  syncFields()
+})
 transform.addEventListener('dragging-changed', ({ value }) => {
   if (value) return
   if (dragStart) recordMove(dragStart)
@@ -221,9 +237,9 @@ canvas.addEventListener('pointerup', (event) => {
     1 - ((event.clientY - rect.top) / rect.height) * 2
   )
   camera.updateMatrixWorld()
-  cube.updateWorldMatrix(true, false)
+  cubeNode.mesh.updateWorldMatrix(true, false)
   raycaster.setFromCamera(pointer, camera)
-  selectCube(pick(raycaster.ray, cube))
+  selectCube(pick(raycaster.ray, cubeNode.mesh))
 })
 canvas.addEventListener('pointercancel', (event) => {
   if (press?.id === event.pointerId) press = null
@@ -237,6 +253,40 @@ function resize() {
   camera.updateProjectionMatrix()
   renderer.setSize(width, height, false)
 }
+
+const focusRigButton = document.querySelector('#focus-rig')
+const rigStatus = document.querySelector('#rig-status')
+
+new GLTFLoader().loadAsync(import.meta.env.BASE_URL + 'models/RiggedFigure.glb').then((gltf) => {
+  const model = new ModelNode({ ...gltf, name: 'RiggedFigure' })
+  model.object.position.x = 2
+  model.applyObjectTransform()
+  sceneRoot.addNode(model)
+  // Refresh the skinned mesh's inverse bind transform before measuring it.
+  scene.updateMatrixWorld(true)
+
+  const { overlay, jointCount, linkCount } = createJointOverlay(model, renderer.getPixelRatio())
+  scene.add(overlay)
+  rigStatus.textContent = `관절 ${jointCount}개 · 연결 ${linkCount}개`
+
+  const bounds = new THREE.Box3().setFromObject(model, true)
+  const center = bounds.getCenter(new THREE.Vector3())
+  const size = bounds.getSize(new THREE.Vector3())
+  const focusRig = () => {
+    const vertical = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    const horizontal = vertical * camera.aspect
+    const distance = Math.max(size.y / vertical, size.x / horizontal) * 0.64 + size.z / 2
+    orbit.target.copy(center)
+    camera.position.copy(center).add(new THREE.Vector3(0, 0, distance))
+    orbit.update()
+  }
+  focusRigButton.disabled = false
+  focusRigButton.addEventListener('click', focusRig)
+  focusRig()
+}).catch((error) => {
+  rigStatus.textContent = 'RiggedFigure를 불러오지 못했습니다.'
+  console.warn(rigStatus.textContent, error)
+})
 
 new ResizeObserver(resize).observe(viewport)
 resize()

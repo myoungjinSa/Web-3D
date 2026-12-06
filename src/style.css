@@ -46,8 +46,10 @@ kbd { color: #aeb9c8; margin-left: 6px; font-size: 11px; }
 .scene-panel, .properties { padding: 15px 12px; overflow: auto; }
 .scene-panel { border-right: 1px solid #343b47; }
 .properties { border-left: 1px solid #343b47; }
-#scene-cube { width: 100%; text-align: left; }
-#scene-cube span { margin-right: 6px; color: #f2b577; }
+#scene-cube, #focus-rig { width: 100%; text-align: left; }
+#focus-rig { margin-top: 8px; }
+#rig-status { margin: 6px 0 0; color: #acbacb; font-size: 11px; }
+#scene-cube [aria-hidden] { margin-right: 6px; color: #f2b577; }
 #scene-cube[aria-pressed="true"] { background: #383128; border-color: #9b6b41; }
 
 #viewport { position: relative; min-height: 0; overflow: hidden; background: #20252d; }
