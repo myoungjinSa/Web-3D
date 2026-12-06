@@ -1,96 +1,246 @@
-import * as THREE from 'three';
-import './style.css';
+import * as THREE from 'three'
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
+import { TransformControls } from 'three/addons/controls/TransformControls.js'
+import { createKernelPicker, loadSceneKernel } from './kernel-picker.js'
+import { loadKernelTexture } from './kernel-texture.js'
+import './style.css'
 
-const app = document.querySelector('#app');
+document.querySelector('#app').innerHTML = `
+  <header class="toolbar">
+    <h1>Web-3D</h1>
+    <button id="undo" type="button" disabled>실행 취소 <kbd>Ctrl Z</kbd></button>
+  </header>
+  <aside class="scene-panel" aria-label="씬">
+    <h2>씬</h2>
+    <button id="scene-cube" type="button" aria-pressed="false"><span aria-hidden="true">◇</span> 큐브</button>
+  </aside>
+  <main id="viewport" aria-label="3D 뷰포트">
+    <div class="viewport-label">원근 뷰</div>
+  </main>
+  <aside class="properties" aria-label="속성">
+    <h2>속성</h2>
+    <p id="empty-selection">큐브를 선택하세요.</p>
+    <fieldset id="position" hidden>
+      <legend>위치</legend>
+      <label class="axis-x">X <input type="number" step="any" data-axis="x"></label>
+      <label class="axis-y">Y <input type="number" step="any" data-axis="y"></label>
+      <label class="axis-z">Z <input type="number" step="any" data-axis="z"></label>
+    </fieldset>
+    <section id="texture-settings" hidden>
+      <h3>텍스처</h3>
+      <button id="load-texture" type="button" disabled>이미지 불러오기</button>
+      <input id="texture-file" type="file" accept="image/png,image/jpeg,image/webp" hidden>
+      <p id="texture-status" role="status"></p>
+    </section>
+  </aside>
+  <footer><span>오른쪽 드래그로 회전 · 가운데 드래그로 이동 · 휠로 확대</span><span id="picker-status" role="status">MJKernel 로딩 중</span></footer>
+`
 
-const info = document.createElement('div');
-info.className = 'info';
-info.innerHTML = `
-  <strong>Triangle Picking</strong>
-  클릭하면 삼각형 색상이 변경됩니다.<br />
-  WASM 모듈이 로드되면 색상 인덱스 계산을 C++에서 처리합니다.
-`;
+const viewport = document.querySelector('#viewport')
+const sceneButton = document.querySelector('#scene-cube')
+const undoButton = document.querySelector('#undo')
+const positionFields = document.querySelector('#position')
+const emptySelection = document.querySelector('#empty-selection')
+const pickerStatus = document.querySelector('#picker-status')
+const textureSettings = document.querySelector('#texture-settings')
+const loadTextureButton = document.querySelector('#load-texture')
+const textureFile = document.querySelector('#texture-file')
+const textureStatus = document.querySelector('#texture-status')
+const inputs = [...positionFields.querySelectorAll('input')]
 
-document.body.append(info);
+const scene = new THREE.Scene()
+scene.background = new THREE.Color(0x20252d)
+const camera = new THREE.PerspectiveCamera(42, 1, 0.1, 150)
+camera.position.set(5, 4, 7)
 
-const scene = new THREE.Scene();
-scene.background = new THREE.Color('#0f172a');
+const renderer = new THREE.WebGLRenderer({ antialias: true })
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+viewport.append(renderer.domElement)
 
-const camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.1, 100);
-camera.position.set(0, 0, 4);
+const orbit = new OrbitControls(camera, renderer.domElement)
+orbit.mouseButtons.LEFT = null
+orbit.mouseButtons.RIGHT = THREE.MOUSE.ROTATE
+orbit.mouseButtons.MIDDLE = THREE.MOUSE.PAN
+orbit.target.set(0, 0.5, 0)
+orbit.enableDamping = true
+orbit.update()
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.setPixelRatio(window.devicePixelRatio);
-app.append(renderer.domElement);
+scene.add(new THREE.GridHelper(30, 30, 0x626e80, 0x343d49))
+scene.add(new THREE.HemisphereLight(0xf6f8ff, 0x465267, 2))
+const keyLight = new THREE.DirectionalLight(0xfff4e3, 2)
+keyLight.position.set(4, 7, 5)
+scene.add(keyLight)
 
-const geometry = new THREE.BufferGeometry();
-const vertices = new Float32Array([
-  0, 1, 0,
-  -1, -1, 0,
-  1, -1, 0,
-]);
-geometry.setAttribute('position', new THREE.BufferAttribute(vertices, 3));
+const geometry = new THREE.BoxGeometry(1.6, 1.6, 1.6)
+const cube = new THREE.Mesh(geometry, new THREE.MeshStandardMaterial({ color: 0x7289ad, roughness: 0.72 }))
+cube.position.y = 0.8
+scene.add(cube)
+const edges = new THREE.LineSegments(
+  new THREE.EdgesGeometry(geometry),
+  new THREE.LineBasicMaterial({ color: 0xf2b577 })
+)
+edges.visible = false
+cube.add(edges)
 
-const colors = ['#38bdf8', '#a855f7', '#f97316', '#40de00'];
-let colorIndex = 0;
+const transform = new TransformControls(camera, renderer.domElement)
+transform.setMode('translate')
+transform.setSize(0.85)
+scene.add(transform)
 
-const material = new THREE.MeshBasicMaterial({
-  color: new THREE.Color(colors[colorIndex]),
-  side: THREE.DoubleSide,
-});
+let selected = false
+let dragStart = null
+let press = null
+const history = []
+const raycaster = new THREE.Raycaster()
+const pointer = new THREE.Vector2()
+let pick = (_ray, object) => raycaster.intersectObject(object, false).length > 0
 
-const triangle = new THREE.Mesh(geometry, material);
-scene.add(triangle);
+let sceneKernel
+loadSceneKernel().then((module) => {
+  pick = createKernelPicker(module, geometry)
+  pickerStatus.textContent = 'MJKernel · WASM'
+  if (typeof module._prepare_texture === 'function') {
+    sceneKernel = module
+    loadTextureButton.disabled = false
+  } else {
+    textureStatus.textContent = '이미지를 불러오려면 MJKernel WASM을 다시 빌드하세요.'
+  }
+}).catch((error) => {
+  console.warn('MJKernel을 불러오지 못했습니다.', error)
+  pickerStatus.textContent = 'Three.js 선택 · WASM 미로드'
+  textureStatus.textContent = '이미지를 불러오려면 MJKernel WASM을 빌드하세요.'
+})
 
-const raycaster = new THREE.Raycaster();
-const pointer = new THREE.Vector2();
+loadTextureButton.addEventListener('click', () => textureFile.click())
+textureFile.addEventListener('change', async () => {
+  const [file] = textureFile.files
+  textureFile.value = ''
+  if (!file || !sceneKernel) return
 
-let nextColorIndex = (current) => (current + 1) % colors.length;
-
-const loadWasmModule = async () => {
+  loadTextureButton.disabled = true
+  textureStatus.textContent = '이미지 처리 중…'
   try {
-    const moduleFactory = await import('./color_picker.js');
-    const module = await moduleFactory.default();
-    nextColorIndex = module.cwrap('next_color_index', 'number', ['number']);
+    const texture = await loadKernelTexture(sceneKernel, file, Math.min(4096, renderer.capabilities.maxTextureSize))
+    cube.material.map?.dispose()
+    cube.material.map = texture
+    cube.material.color.set(0xffffff)
+    cube.material.transparent = true
+    cube.material.needsUpdate = true
+    textureStatus.textContent = file.name
   } catch (error) {
-    console.warn('WASM 모듈을 찾지 못했습니다. JS fallback을 사용합니다.', error);
+    textureStatus.textContent = error instanceof DOMException ? '이미지를 열 수 없습니다.' : error.message
+  } finally {
+    loadTextureButton.disabled = false
   }
-};
+})
 
-await loadWasmModule();
-
-const updateColor = () => {
-  colorIndex = nextColorIndex(colorIndex);
-  material.color.set(colors[colorIndex]);
-};
-
-const onPointerDown = (event) => {
-  const rect = renderer.domElement.getBoundingClientRect();
-  pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
-  pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
-
-  raycaster.setFromCamera(pointer, camera);
-  const intersects = raycaster.intersectObject(triangle);
-  if (intersects.length > 0) {
-    updateColor();
+function syncFields() {
+  for (const input of inputs) {
+    input.value = Number(cube.position[input.dataset.axis].toFixed(5))
   }
-};
+}
 
-renderer.domElement.addEventListener('pointerdown', onPointerDown);
+function selectCube(value) {
+  selected = value
+  edges.visible = value
+  sceneButton.setAttribute('aria-pressed', value)
+  positionFields.hidden = !value
+  textureSettings.hidden = !value
+  emptySelection.hidden = value
+  if (value) {
+    transform.attach(cube)
+    syncFields()
+  } else {
+    transform.detach()
+  }
+}
 
-const animate = () => {
-  requestAnimationFrame(animate);
-  triangle.rotation.z += 0.003;
-  renderer.render(scene, camera);
-};
+function recordMove(previous) {
+  if (previous.equals(cube.position)) return
+  history.push(previous)
+  undoButton.disabled = false
+}
 
-animate();
+function undoMove() {
+  if (transform.dragging || history.length === 0) return
+  cube.position.copy(history.pop())
+  undoButton.disabled = history.length === 0
+  syncFields()
+}
 
-const onResize = () => {
-  camera.aspect = window.innerWidth / window.innerHeight;
-  camera.updateProjectionMatrix();
-  renderer.setSize(window.innerWidth, window.innerHeight);
-};
+sceneButton.addEventListener('click', () => selectCube(true))
+undoButton.addEventListener('click', undoMove)
+window.addEventListener('keydown', (event) => {
+  if (!(event.ctrlKey || event.metaKey) || event.shiftKey || event.altKey ||
+      event.key.toLowerCase() !== 'z' || event.target instanceof HTMLInputElement) return
+  if (history.length === 0 || transform.dragging) return
+  event.preventDefault()
+  undoMove()
+})
 
-window.addEventListener('resize', onResize);
+for (const input of inputs) {
+  input.addEventListener('change', () => {
+    if (input.validity.valid && Number.isFinite(input.valueAsNumber)) {
+      const previous = cube.position.clone()
+      cube.position[input.dataset.axis] = input.valueAsNumber
+      recordMove(previous)
+    }
+    syncFields()
+  })
+  input.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') input.blur()
+  })
+}
+
+transform.addEventListener('mouseDown', () => {
+  dragStart = cube.position.clone()
+  orbit.enabled = false
+})
+transform.addEventListener('objectChange', syncFields)
+transform.addEventListener('dragging-changed', ({ value }) => {
+  if (value) return
+  if (dragStart) recordMove(dragStart)
+  dragStart = null
+  orbit.enabled = true
+})
+
+const canvas = renderer.domElement
+canvas.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || transform.dragging) return
+  press = { id: event.pointerId, x: event.clientX, y: event.clientY }
+})
+canvas.addEventListener('pointerup', (event) => {
+  if (press?.id !== event.pointerId) return
+  const start = press
+  press = null
+  if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > 4) return
+
+  const rect = canvas.getBoundingClientRect()
+  pointer.set(
+    ((event.clientX - rect.left) / rect.width) * 2 - 1,
+    1 - ((event.clientY - rect.top) / rect.height) * 2
+  )
+  camera.updateMatrixWorld()
+  cube.updateWorldMatrix(true, false)
+  raycaster.setFromCamera(pointer, camera)
+  selectCube(pick(raycaster.ray, cube))
+})
+canvas.addEventListener('pointercancel', (event) => {
+  if (press?.id === event.pointerId) press = null
+  if (transform.dragging) transform.pointerUp({ button: 0 })
+})
+
+function resize() {
+  const { clientWidth: width, clientHeight: height } = viewport
+  if (width === 0 || height === 0) return
+  camera.aspect = width / height
+  camera.updateProjectionMatrix()
+  renderer.setSize(width, height, false)
+}
+
+new ResizeObserver(resize).observe(viewport)
+resize()
+renderer.setAnimationLoop(() => {
+  orbit.update()
+  renderer.render(scene, camera)
+})

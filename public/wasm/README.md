@@ -1,7 +1,13 @@
-WASM 빌드 산출물(`color_picker.js`, `color_picker.wasm`)은 아래 명령으로 생성합니다.
+Web-3D 씬 편집기에서 MJKernel 선택 모듈을 빌드하려면 Emscripten과 Ninja를 활성화한 터미널에서 실행합니다.
 
-```bash
-npm run build:wasm
+```powershell
+emcmake cmake -S . -B node_modules/.cache/scene-picking -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build node_modules/.cache/scene-picking --target scene_picking
+npm run dev
 ```
 
-빌드 결과는 이 폴더(`public/wasm`)에 저장되며 Vite 개발 서버에서 `/wasm/color_picker.js`로 로드됩니다.
+CMake는 이 폴더에 `scene_picking.js`와 `scene_picking.wasm`을 생성합니다. 뷰포트의 상태가 `MJKernel · WASM`이면 메시 교차 판정에 MJKernel을 사용합니다. 파일을 불러올 수 없으면 Three.js로 선택을 처리합니다.
+
+`npm run build`는 웹 앱과 이 폴더에 생성된 자산을 `dist`에 복사합니다.
+
+큐브를 선택하고 속성 패널에서 **이미지 불러오기**를 누르면 브라우저가 파일을 RGBA 픽셀로 디코딩합니다. MJKernel의 `Image::Picture`가 행 순서를 바꿔 GPU 텍스처에 맞추고, Three.js가 큐브의 UV에 적용합니다.
