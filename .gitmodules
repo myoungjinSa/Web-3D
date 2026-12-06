@@ -1,0 +1,3 @@
+[submodule "vendor/MJKernel"]
+	path = vendor/MJKernel
+	url = https://github.com/myoungjinSa/MJKernel.git
