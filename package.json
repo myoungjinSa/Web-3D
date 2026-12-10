@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "npm run typecheck && vite build",
+    "typecheck": "tsc --noEmit",
     "preview": "vite preview",
     "build:wasm": "emcc cpp/color_picker.cpp -O3 -s MODULARIZE=1 -s EXPORT_NAME=ColorPickerModule -s EXPORTED_FUNCTIONS=\"['_next_color_index']\" -s EXPORTED_RUNTIME_METHODS=\"['cwrap']\" -o public/wasm/color_picker.js"
   },
@@ -13,6 +14,8 @@
     "three": "^0.164.0"
   },
   "devDependencies": {
+    "@types/three": "^0.164.1",
+    "typescript": "~5.9.3",
     "vite": "^5.4.0"
   }
 }

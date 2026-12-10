@@ -1,6 +1,7 @@
 import * as THREE from 'three'
+import type { TextureKernel } from './kernel-picker'
 
-export async function loadKernelTexture(kernel, file, maxSize) {
+export async function loadKernelTexture(kernel: TextureKernel, file: File, maxSize: number) {
   const bitmap = await createImageBitmap(file)
   let width, height, pixels
   try {
@@ -13,6 +14,7 @@ export async function loadKernelTexture(kernel, file, maxSize) {
     canvas.width = width
     canvas.height = height
     const context = canvas.getContext('2d')
+    if (!context) throw new Error('이미지를 읽을 2D 캔버스를 초기화하지 못했습니다.')
     context.drawImage(bitmap, 0, 0)
     pixels = context.getImageData(0, 0, width, height).data
   } finally {

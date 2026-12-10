@@ -1,12 +1,18 @@
-import { AnimationMixer, LoopOnce } from 'three'
-import { Object as SceneObject } from './Object.js'
-import { ObjectNode } from './ObjectNode.js'
+import { AnimationMixer, Bone, LoopOnce, type AnimationAction, type AnimationClip, type Object3D } from 'three'
+import { Object as SceneObject } from './Object'
+import { ObjectNode } from './ObjectNode'
 
 export class ModelNode extends ObjectNode {
-  #mixer
-  #activeAction = null
+  #mixer: AnimationMixer
+  #activeAction: AnimationAction | null = null
+  readonly model: Object3D
+  readonly animations: AnimationClip[]
 
-  constructor({ scene, animations = [], name = scene?.name || '모델' }) {
+  constructor({ scene, animations = [], name = scene?.name || '모델' }: {
+    scene: Object3D
+    animations?: readonly AnimationClip[]
+    name?: string
+  }) {
     if (!scene?.isObject3D) throw new TypeError('ModelNode requires an imported Three.js scene')
 
     super(new SceneObject({ name }))
@@ -17,7 +23,7 @@ export class ModelNode extends ObjectNode {
     this.#mixer = new AnimationMixer(scene)
   }
 
-  evaluatePose(seconds, clipIndex = 0) {
+  evaluatePose(seconds: number, clipIndex = 0) {
     const clip = this.animations[clipIndex]
     if (!clip || !Number.isFinite(seconds)) return false
 
@@ -33,14 +39,14 @@ export class ModelNode extends ObjectNode {
     return true
   }
 
-  visitVisibleJoints(visitor) {
-    for (let ancestor = this; ancestor; ancestor = ancestor.parent) {
+  visitVisibleJoints(visitor: (joint: Bone, parentJoint: Bone | null) => void) {
+    for (let ancestor: Object3D | null = this; ancestor; ancestor = ancestor.parent) {
       if (!ancestor.visible) return
     }
 
-    const visit = (node, parentJoint) => {
+    const visit = (node: Object3D, parentJoint: Bone | null) => {
       if (!node.visible || node instanceof ModelNode) return
-      if (node.isBone) {
+      if (node instanceof Bone) {
         visitor(node, parentJoint)
         parentJoint = node
       }

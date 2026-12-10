@@ -1,8 +1,12 @@
-import { Mesh } from 'three'
-import { Node } from './Node.js'
+import { Mesh, type BufferGeometry, type Material } from 'three'
+import { Node } from './Node'
+import type { Object as SceneObject } from './Object'
 
 export class ObjectNode extends Node {
-  constructor(object) {
+  readonly object: SceneObject
+  readonly mesh: Mesh<BufferGeometry, Material> | null
+
+  constructor(object: SceneObject) {
     super()
     this.object = object
     this.mesh = object.geometry ? new Mesh(object.geometry, object.material) : null
