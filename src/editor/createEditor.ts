@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { createKernelPicker, loadSceneKernel, type KernelPicker, type SceneKernel, type TextureKernel } from '../kernel-picker'
 import { loadKernelTexture } from '../kernel-texture'
+import { CreateTool, type Primitive } from '../scene/CreateTool'
 import { captureIKChain, jointAncestors } from '../scene/IKChain'
 import { createJointOverlay } from '../scene/JointOverlay'
 import { ModelNode } from '../scene/ModelNode'
@@ -73,6 +74,69 @@ export function createEditor(app: HTMLElement) {
     edits: { target: THREE.Object3D; previous: ReturnType<typeof captureTransform> }[]
     chain?: ReturnType<typeof captureIKChain>
   } | null = null
+  const createButtons = new Map<Primitive, HTMLButtonElement>([
+    ['Cube', requireElement(app, '#create-cube', HTMLButtonElement)],
+    ['Sphere', requireElement(app, '#create-sphere', HTMLButtonElement)]
+  ])
+  const createStatus = requireElement(app, '#create-status', HTMLElement)
+  const createMenu = requireElement(app, '#create-menu', HTMLElement)
+  const createMenuToggle = requireElement(app, '#create-menu-toggle', HTMLButtonElement)
+  const createdObjects = requireElement(app, '#created-objects', HTMLElement)
+  const counts = { Cube: 1, Sphere: 0 }
+  const createTool = new CreateTool(renderer.domElement, viewport.camera, scene, () => pickTargets.values(), addPrimitive,
+    (shape, step) => {
+      transform.enabled = !shape
+      createMenuToggle.dataset.active = String(Boolean(shape))
+      for (const [candidate, button] of createButtons) {
+        button.setAttribute('aria-pressed', String(candidate === shape))
+      }
+      createStatus.hidden = !shape
+      createStatus.textContent = step === 'height'
+        ? '마우스를 움직여 표면에서 돌출되는 길이를 조절하고 클릭해 확정 · Esc 취소'
+        : '오브젝트 표면이나 그리드에서 드래그해 밑면 지정 · Esc 취소'
+      attachSelection()
+    })
+
+  function setCreateMenuOpen(open: boolean) {
+    createMenu.hidden = !open
+    createMenuToggle.setAttribute('aria-expanded', String(open))
+  }
+
+  createMenuToggle.addEventListener('click', () => setCreateMenuOpen(createMenu.hidden))
+  renderer.domElement.addEventListener('pointerdown', () => setCreateMenuOpen(false))
+  for (const [shape, button] of createButtons) {
+    button.addEventListener('click', () => {
+      if (transform.dragging) return
+      setCreateMenuOpen(false)
+      createMenuToggle.focus()
+      if (createTool.shape === shape) createTool.cancel()
+      else createTool.activate(shape)
+    })
+  }
+
+  function addPrimitive(shape: Primitive, node: ObjectNode) {
+    if (!node.mesh) return
+    const count = ++counts[shape]
+    node.object.name = count === 1 ? shape : `${shape} ${count}`
+    sceneRoot.addNode(node)
+    pickTargets.set(node, node.mesh)
+
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.textContent = node.object.name
+    button.setAttribute('aria-pressed', 'false')
+    createdObjects.append(button)
+    scenePanel.add(node, button, selectFromList)
+    history.recordUndo(() => {
+      if (selection.node === node) selection.selectNode(null)
+      pickTargets.delete(node)
+      scenePanel.remove(node)
+      node.removeFromParent()
+      node.object.geometry?.dispose()
+      node.object.material?.dispose()
+    })
+    selection.selectNode(node)
+  }
 
   function alignIKGizmo(joint: THREE.Bone) {
     joint.getWorldPosition(ikTarget.position)
@@ -81,7 +145,9 @@ export function createEditor(app: HTMLElement) {
 
   function attachSelection() {
     const node = selection.node
-    if (node instanceof THREE.Bone && kernel?._solve_ik && ikLengths.has(node) &&
+    if (createTool.shape) {
+      transform.detach()
+    } else if (node instanceof THREE.Bone && kernel?._solve_ik && ikLengths.has(node) &&
         transform.getMode() === 'translate') {
       alignIKGizmo(node)
       transform.attach(ikTarget)
@@ -138,6 +204,7 @@ export function createEditor(app: HTMLElement) {
   })
 
   function selectFromRay(raycaster: THREE.Raycaster, pointer: THREE.Vector2, width: number, height: number) {
+    if (createTool.shape) return
     // Joint markers are rendered on top of the meshes, so they get first pick.
     const joint = rig?.joints.pick(viewport.camera, pointer, width, height)
     if (joint) {
@@ -161,6 +228,7 @@ export function createEditor(app: HTMLElement) {
 
   function selectFromList(node: ObjectNode) {
     if (transform.dragging) return
+    createTool.cancel()
     selection.selectNode(node)
     viewport.focusNode(node)
   }
@@ -181,6 +249,7 @@ export function createEditor(app: HTMLElement) {
 
   function undoMove() {
     if (transform.dragging) return
+    createTool.cancel()
     history.undo()
     rig?.joints.update()
     attachSelection()
@@ -190,6 +259,8 @@ export function createEditor(app: HTMLElement) {
 
   function setTransformMode(mode: TransformMode) {
     if (transform.dragging) return
+    createTool.cancel()
+    setCreateMenuOpen(false)
     transform.setMode(mode)
     for (const tool of tools.values()) {
       tool.button.setAttribute('aria-pressed', String(tool.mode === mode))
@@ -202,6 +273,15 @@ export function createEditor(app: HTMLElement) {
   }
 
   window.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !createMenu.hidden) {
+      setCreateMenuOpen(false)
+      createMenuToggle.focus()
+      return
+    }
+    if (event.key === 'Escape' && createTool.shape) {
+      createTool.cancel()
+      return
+    }
     if (transform.dragging || event.altKey ||
         (event.target instanceof HTMLElement &&
           (event.target.isContentEditable || event.target.closest('input, textarea, select')))) return

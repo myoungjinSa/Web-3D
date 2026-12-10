@@ -9,6 +9,7 @@ export function mountEditorLayout(app: HTMLElement) {
       <button id="scene-cube" type="button" aria-pressed="false"><span aria-hidden="true">◇</span> <span id="scene-cube-name"></span></button>
       <button id="focus-rig" type="button" aria-pressed="false" disabled>RiggedFigure</button>
       <p id="rig-status" role="status">모델 로딩 중…</p>
+      <div id="created-objects"></div>
     </aside>
     <main id="viewport" aria-label="3D 뷰포트">
       <div class="viewport-label">원근 뷰</div>
@@ -32,7 +33,17 @@ export function mountEditorLayout(app: HTMLElement) {
           </svg>
           <span>Scale</span><kbd>S</kbd>
         </button>
+        <div class="create-tools">
+          <button id="create-menu-toggle" type="button" aria-expanded="false" aria-controls="create-menu">
+            <span>+</span><span>Create</span><span aria-hidden="true">›</span>
+          </button>
+          <div id="create-menu" role="group" aria-label="도형 생성" hidden>
+            <button id="create-cube" type="button" aria-pressed="false">Cube</button>
+            <button id="create-sphere" type="button" aria-pressed="false">Sphere</button>
+          </div>
+        </div>
       </div>
+      <p id="create-status" role="status" hidden></p>
     </main>
     <aside class="properties" aria-label="속성">
       <h2>속성</h2>

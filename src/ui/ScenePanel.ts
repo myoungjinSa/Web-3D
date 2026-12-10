@@ -14,4 +14,9 @@ export class ScenePanel {
       button.setAttribute('aria-pressed', String(candidate === node))
     }
   }
+
+  remove(node: ObjectNode) {
+    this.#buttons.get(node)?.remove()
+    this.#buttons.delete(node)
+  }
 }

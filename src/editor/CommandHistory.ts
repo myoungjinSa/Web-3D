@@ -13,7 +13,7 @@ type TransformSnapshot = ReturnType<typeof captureTransform>
 type TransformEdit = { target: Object3D; previous: TransformSnapshot }
 
 export class CommandHistory {
-  #edits: TransformEdit[][] = []
+  #edits: (() => void)[] = []
 
   get canUndo() {
     return this.#edits.length > 0
@@ -29,20 +29,23 @@ export class CommandHistory {
       !previous.quaternion.equals(target.quaternion) ||
       !previous.scale.equals(target.scale)
     )
-    if (changed.length)
-       this.#edits.push(changed)
+    if (changed.length) {
+      this.recordUndo(() => {
+        for (const { target, previous } of changed) {
+          target.position.copy(previous.position)
+          target.quaternion.copy(previous.quaternion)
+          target.scale.copy(previous.scale)
+          if (target instanceof ObjectNode) target.updateObjectTransform()
+        }
+      })
+    }
+  }
+
+  recordUndo(undo: () => void) {
+    this.#edits.push(undo)
   }
 
   undo() {
-    const edits = this.#edits.pop()
-    if (!edits) 
-      return
-    for (const { target, previous } of edits) {
-      target.position.copy(previous.position)
-      target.quaternion.copy(previous.quaternion)
-      target.scale.copy(previous.scale)
-      if (target instanceof ObjectNode) 
-        target.updateObjectTransform()
-    }
+    this.#edits.pop()?.()
   }
 }
